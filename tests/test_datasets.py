@@ -1,4 +1,7 @@
+import base64
 import json
+from threading import Event
+from unittest.mock import Mock
 
 import pytest
 from tests import service, util
@@ -74,15 +77,38 @@ def test_datasets_create_documents(parser, client, create_documents_input, no_ca
     util.main_parser(parser, client, args)
 
 
-# TODO: Implement this properly
-@pytest.mark.skip(reason='non-standard implementation')
-def test_datasets_get_documents(parser, client):
+def test_datasets_get_documents(parser, tmp_path):
+    started = Event()
+    content = b'\xff\xd8\xff\xe0'
+
+    def list_documents(dataset_id, next_token=None):
+        if next_token is None:
+            return {'documents': [{'documentId': 'cached'}, {'documentId': 'first'}], 'nextToken': 'page2'}
+        assert next_token == 'page2'
+        assert started.wait(5), 'The first download should start before listing the next page'
+        return {'documents': [{'documentId': 'second'}, {'documentId': 'extra'}], 'nextToken': 'page3'}
+
+    def get_document(document_id):
+        if document_id == 'first':
+            started.set()
+        return {'documentId': document_id, 'content': base64.b64encode(content)}
+
+    client = Mock()
+    client.list_documents.side_effect = list_documents
+    client.get_document.side_effect = get_document
+    (tmp_path / 'cached.jpg').write_bytes(b'cached')
     args = [
-        'datasets',
-        'get-documents',
-        service.create_dataset_id(),
+        'datasets', 'get-documents', service.create_dataset_id(), str(tmp_path),
+        '--max-results', '2', '--chunk-size', '3',
     ]
-    util.main_parser(parser, client, args)
+    result = util.main_parser(parser, client, args)
+
+    assert result == {'Total downloaded documents': 3}
+    assert client.get_document.call_count == 2
+    assert (tmp_path / 'cached.jpg').read_bytes() == b'cached'
+    for name in ('first', 'second'):
+        assert (tmp_path / f'{name}.jpg').read_bytes() == content
+        assert json.loads((tmp_path / f'{name}.json').read_text()) == []
 
 
 @pytest.mark.parametrize('operations', [
