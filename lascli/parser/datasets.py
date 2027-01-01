@@ -330,26 +330,24 @@ def get_documents(las_client: Client, dataset_id, output_dir, num_threads, chunk
         output_dir.mkdir()
 
     already_downloaded_from_dataset = set()
-    with ThreadPoolExecutor(max_workers=num_threads) as executor:
-        documents = []
-        for document in _list_all_documents_in_dataset(las_client, dataset_id):
-            if document['documentId'] in already_downloaded:
-                already_downloaded_from_dataset.add(document['documentId'])
-            else:
-                documents.append(document)
-            if max_results and max_results <= len(documents):
-                break
-        print(f'Found {len(already_downloaded_from_dataset)} documents already downloaded')
 
+    def submit_downloads(executor):
+        submitted = 0
+        for document in _list_all_documents_in_dataset(las_client, dataset_id):
+            document_id = document['documentId']
+            if document_id in already_downloaded:
+                already_downloaded_from_dataset.add(document_id)
+                continue
+            yield executor.submit(_get_document_worker, las_client, document_id, output_dir)
+            submitted += 1
+            if max_results and submitted >= max_results:
+                break
+
+    with ThreadPoolExecutor(max_workers=num_threads) as executor:
         start_time = time()
         print(f'Downloading documents in dataset {dataset_id} to {output_dir}')
-        for chunk in group(documents, chunk_size):
-            futures = []
-
-            for document in chunk:
-                futures.append(executor.submit(_get_document_worker, las_client, document['documentId'], output_dir))
-
-            for future in as_completed(futures):
+        for chunk in group(submit_downloads(executor), chunk_size):
+            for future in as_completed(chunk):
                 document = future.result()
                 if document:
                     already_downloaded_from_dataset.add(document['documentId'])
@@ -359,6 +357,8 @@ def get_documents(las_client: Client, dataset_id, output_dir, num_threads, chunk
             seconds = int(step_time % 60)
             print(f'{minutes}m{seconds}s: {len(already_downloaded_from_dataset)} downloaded')
 
+    cached = already_downloaded_from_dataset.intersection(already_downloaded)
+    print(f'Found {len(cached)} documents already downloaded')
     return {'Total downloaded documents': len(already_downloaded_from_dataset)}
 
 
