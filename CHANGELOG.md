@@ -1,5 +1,9 @@
 # Changelog
 
+## Version 13.3.1 - Unreleased
+
+- Start downloading documents as `datasets get-documents` lists each page
+
 ## Version 13.3.0 - 2024-12-03
 
 - Bugfix `transitions update-execution` now supports additional keyword arguments
